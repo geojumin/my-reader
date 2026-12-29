@@ -1,9 +1,12 @@
 // AI에 묻기: 고른 글이나 그림을 휴대폰의 공유 창으로 넘긴다. 이 앱이 직접 인터넷으로 보내는 것은 없다
+import * as db from './db.js';
 import { $, el, btn, sheet, seg, toast, setting, keep } from './ui.js';
 const KEY = 'ask', DAY = 864e5;
-export const pending = () => { try { const x = JSON.parse(localStorage.getItem(KEY)); return x && Date.now() - x.at < DAY ? x : null; } catch { return null; } };
-export const settle = () => { try { localStorage.removeItem(KEY); } catch { } };
-const hold = x => { try { localStorage.setItem(KEY, JSON.stringify(x)); } catch { } };
+let kept = null; // 물어본 자리. 앱 암호를 켜면 이것도 잠겨 저장된다
+export const load = async () => { try { localStorage.removeItem(KEY); } catch { } kept = await db.note(KEY).catch(() => null); };
+export const pending = () => kept && Date.now() - kept.at < DAY ? kept : null;
+export const settle = () => { kept = null; db.setNote(KEY, null).catch(() => { }); };
+const hold = x => { kept = x; db.setNote(KEY, x).catch(() => { }); };
 const PRESET = [['쉽게 설명', '이 부분을 쉽게 설명해 줘.'], ['관련 자료 찾기', '이 내용과 관련된 자료를 웹에서 찾아 출처 링크와 함께 정리해 줘.'], ['번역', '이 부분을 한국어로 자연스럽게 번역해 줘.'], ['지도·그래프 해석', '이 그림이 지도나 그래프라면 무엇을 나타내는지, 어떻게 읽는지 차근차근 해석해 줘.', 1]];
 // 그림으로 고른 영역을 화면보다 선명하게 오려 낸다
 export async function crop(doc, p, r) {
