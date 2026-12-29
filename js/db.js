@@ -36,6 +36,7 @@ export const putMark = m => turn(async () => { const r = await encMark(m); retur
 export const dropMark = id => turn(() => tx(['marks'], 'readwrite', s => s.delete(id)));
 export const dropBook = id => turn(() => tx(['books', 'files', 'marks'], 'readwrite', (b, f, m) => { b.delete(id); f.delete(id); const c = m.index('book').openKeyCursor(IDBKeyRange.only(id)); c.onsuccess = () => { if (c.result) { m.delete(c.result.primaryKey); c.result.continue(); } }; }));
 export const patchBook = (id, change) => turn(async () => { const b = await book(id); if (!b) return; const r = await encBook({ ...b, ...change }); return tx(['books'], 'readwrite', s => s.put(r)); });
+export const patchMany = (ids, change) => turn(async () => { const R = []; for (const id of ids) { const b = await book(id); if (b) R.push(await encBook({ ...b, ...change })); } return tx(['books'], 'readwrite', s => { R.forEach(r => s.put(r)); }); });
 export const merge = (B, M) => turn(async () => { const b = await Promise.all(B.map(encBook)), m = await Promise.all(M.map(encMark)); return tx(['books', 'marks'], 'readwrite', (x, y) => { b.forEach(r => x.put(r)); m.forEach(r => y.put(r)); }); });
 const getMeta = k => tx(['meta'], 'readonly', m => m.get(k)), setMeta = (k, v) => tx(['meta'], 'readwrite', m => v == null ? m.delete(k) : m.put(v, k));
 export const note = async k => { const r = await getMeta('n:' + k).catch(() => null); return r?.e ? JSON.parse(td.decode(await unseal(r.e, 'n:' + k))) : r?.v ?? null; };
@@ -60,7 +61,7 @@ async function convert(on, say) {
       if (on) { if (doB) nb = await encBook(b); if (doF) nf = await encFile(f, id); } else { if (doB) nb = b; if (doF) { const x = decFile(f, id), P = []; for (let a = 0; a < x.size; a += CH * 8) P.push(new Blob([await x.slice(a, a + CH * 8).arrayBuffer()])); nf = new Blob(P, { type: 'application/pdf' }); } }
       await tx(['books', 'files'], 'readwrite', (s, y) => { s.put(nb); if (nf) y.put(nf, id); }); }); }
   await turn(async () => { const R = (await tx(['marks'], 'readonly', m => m.getAll())).filter(r => !!r.e !== on), N = await Promise.all(R.map(on ? encMark : decMark)); await tx(['marks'], 'readwrite', s => { N.forEach(x => s.put(x)); }); });
-  const n = await note('ask'); if (n) await (on ? setNote('ask', n) : setMeta('n:ask', { v: n }));
+  for (const k of ['ask', 'folders']) { const n = await note(k); if (n) await (on ? setNote(k, n) : setMeta('n:' + k, { v: n })); }
 }
 export async function turnOn(pw, digits, say) { const raw = rnd(32); await setMeta('lock', await wrap(raw, pw, digits)); await use(raw); raw.fill(0); await convert(true, say); }
 export async function unlock(pw, say) { const L = await lock(), raw = await rawKey(pw); await use(raw); raw.fill(0); if (L.state === 'off') { await convert(false, say); await setMeta('lock', null); key = null; } else await convert(true, (i, n) => n > 0 && say?.(i, n)); }

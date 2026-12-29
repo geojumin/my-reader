@@ -1,12 +1,13 @@
 // 표시와 읽던 자리 백업. 암호로 잠근 파일만 만든다(PBKDF2-SHA256 600,000회 → AES-256-GCM)
 import * as db from './db.js';
+import { valid } from './edit.js';
 const TAG = 'my-shelf-backup', ITER = 600000, te = new TextEncoder();
 const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
 const un64 = s => { if (typeof s !== 'string') throw Error(); return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
 async function key(pw, salt, iter) { const k = await crypto.subtle.importKey('raw', te.encode(pw.normalize('NFC')), 'PBKDF2', false, ['deriveKey']); return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, k, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); }
 export async function make(pw) {
-  const books = (await db.books()).map(({ id, title, pages, folder, last, seen, added, done }) => ({ id, title, pages, folder, last, seen, added, done })), marks = await db.marks();
-  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: te.encode(TAG + 1) }, await key(pw, salt, ITER), te.encode(JSON.stringify({ books, marks })));
+  const books = (await db.books()).map(({ id, title, pages, folder, last, seen, added, done }) => ({ id, title, pages, folder, last, seen, added, done })), marks = await db.marks(), folders = valid(await db.note('folders'));
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: te.encode(TAG + 1) }, await key(pw, salt, ITER), te.encode(JSON.stringify({ books, marks, folders })));
   return { blob: new Blob([JSON.stringify({ format: TAG, v: 1, iter: ITER, salt: b64(salt), iv: b64(iv), data: b64(new Uint8Array(ct)) })], { type: 'application/json' }), books: books.length, marks: marks.length };
 }
 // ---------- 되돌리기: 받은 값을 그대로 쓰지 않고, 아는 항목만 형식과 범위를 확인해 새로 만든다 ----------
@@ -26,5 +27,5 @@ export async function restore(file, pw) {
   const mine = new Map((await db.books()).map(b => [b.id, b])), had = new Map((await db.marks()).map(m => [m.id, m])), B = [], M = [];
   for (const x of pay.books.slice(0, 5000)) { const b = cleanBook(x); if (!b) continue; const cur = mine.get(b.id); if (!cur) { b.ghost = true; mine.set(b.id, b); B.push(b); } else if (b.seen > cur.seen) B.push({ ...cur, last: b.last, seen: b.seen, done: b.done }); }
   for (const x of pay.marks.slice(0, 200000)) { const m = cleanMark(x); if (m && mine.has(m.book) && m.p <= mine.get(m.book).pages && m.at >= (had.get(m.id)?.at ?? -1)) M.push(m); }
-  await db.merge(B, M); return { books: B.length, marks: M.length };
+  await db.merge(B, M); const F = valid(await db.note('folders')); await db.setNote('folders', valid([...F, ...valid(pay.folders)])); return { books: B.length, marks: M.length };
 }
